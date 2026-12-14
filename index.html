@@ -53,6 +53,8 @@
   .foot { display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-top:8px; }
   .btn { border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:8px; padding:6px 12px; cursor:pointer; font-size:.88rem; }
   .btn:hover { border-color: var(--bad); color: var(--bad); }
+  .btn.share { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.share:hover { filter: brightness(1.1); color:#fff; }
   details { font-size:.9rem; color: var(--muted); }
   details summary { cursor:pointer; }
 </style>
@@ -76,7 +78,11 @@
       <p>Note d'une matière = moyenne de ses DS pondérée par leurs coefficients. Mode « Coefficients » : moyenne du semestre = moyenne de toutes les matières pondérée par leur coef. Mode « ECTS » : note d'UE = moyenne des matières de l'UE pondérée par leur coef, puis moyenne du semestre = moyenne des UE pondérée par leurs ECTS. Le bonus (sport, activités bénévoles, max 0,5) s'ajoute à la moyenne. La note nécessaire est la note unique à avoir sur chaque DS encore vide. Rappel : les semestres ne se compensent pas, chaque semestre doit atteindre 10.</p>
       <p>Coefficients repris de la réunion de rentrée PEIP 2 2026-2027 ; vérifie-les avec tes enseignants.</p>
     </details>
-    <button class="btn" id="reset">Réinitialiser ce semestre</button>
+    <span style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <span class="muted" id="shareMsg"></span>
+      <button class="btn share" id="share">🔗 Partager mes notes</button>
+      <button class="btn" id="reset">Réinitialiser ce semestre</button>
+    </span>
   </div>
 </main>
 
@@ -273,11 +279,48 @@ function currentAvg(s) {
   return v == null ? null : v + bonus;
 }
 
+// ---- Share link: whole state, deflated, base64url, in the URL hash ----
+const b64u = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const unb64u = (str) => Uint8Array.from(atob(str.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+async function pipe(bytes, stream) { return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer()); }
+async function encodeState() {
+  const raw = new TextEncoder().encode(JSON.stringify(state));
+  if (window.CompressionStream) return "z" + b64u(await pipe(raw, new CompressionStream("deflate-raw")));
+  return "j" + b64u(raw);
+}
+async function decodeState(code) {
+  let bytes = unb64u(code.slice(1));
+  if (code[0] === "z") bytes = await pipe(bytes, new DecompressionStream("deflate-raw"));
+  const st = JSON.parse(new TextDecoder().decode(bytes));
+  if (!st || !st.S3 || !st.S4) throw new Error("bad");
+  return st;
+}
+document.getElementById("share").addEventListener("click", async () => {
+  const url = location.origin + location.pathname + "#n=" + await encodeState();
+  const msg = document.getElementById("shareMsg");
+  try {
+    if (navigator.share && matchMedia("(pointer: coarse)").matches) { await navigator.share({ title: "Mes notes PEIP 2", url }); return; }
+    await navigator.clipboard.writeText(url); msg.textContent = "Lien copié !";
+  } catch (e) { if (e.name !== "AbortError") prompt("Copie ce lien :", url); }
+  setTimeout(() => (msg.textContent = ""), 3000);
+});
+async function loadFromHash() {
+  const m = location.hash.match(/^#n=([A-Za-z0-9_-]+)$/);
+  if (!m) return;
+  history.replaceState(null, "", location.pathname);
+  try {
+    const st = await decodeState(m[1]);
+    const hasOwn = localStorage.getItem(KEY) && JSON.stringify(state) !== JSON.stringify({ cur: "S3", S3: fresh("S3"), S4: fresh("S4") });
+    if (hasOwn && !confirm("Ce lien contient des notes partagées. Remplacer tes notes actuelles par celles-ci ?")) return;
+    state = st; save();
+  } catch { alert("Ce lien de partage est invalide ou incomplet."); }
+}
+
 function render() { renderTabs(); renderSettings(); renderUEs(); refresh(); }
 document.getElementById("reset").addEventListener("click", () => {
   if (confirm("Remettre " + state[state.cur].label + " à zéro (notes et coefficients) ?")) { state[state.cur] = fresh(state.cur); save(); render(); }
 });
-render();
+loadFromHash().then(render);
 </script>
 </body>
 </html>
