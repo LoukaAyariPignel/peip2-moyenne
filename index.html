@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PEIP 2 – Calculateur de moyenne</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --ink: #1d2330; --muted: #6b7385; --line: #e3e6ec;
+    --accent: #2f5bd3; --ok: #1f8a4c; --warn: #b7791f; --bad: #c53030;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#14171d; --card:#1d212a; --ink:#e7eaf0; --muted:#9aa3b5; --line:#2e3441; --accent:#7b9cff; --ok:#4cc07f; --warn:#e0a84a; --bad:#f06b6b; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--ink); line-height:1.45; }
+  main { max-width: 980px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 1.6rem; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 20px; font-size: .95rem; }
+  .tabs { display:flex; gap:8px; margin-bottom:16px; flex-wrap:wrap; }
+  .tabs button { border:1px solid var(--line); background:var(--card); color:var(--ink); padding:8px 16px; border-radius:8px; cursor:pointer; font-size:.95rem; }
+  .tabs button.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .panel { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:16px; }
+  .result { position: sticky; top: 0; z-index: 5; display:grid; grid-template-columns: repeat(auto-fit, minmax(180px,1fr)); gap:12px; }
+  .stat .label { color:var(--muted); font-size:.8rem; text-transform:uppercase; letter-spacing:.04em; }
+  .stat .val { font-size:1.7rem; font-weight:700; font-variant-numeric: tabular-nums; }
+  .stat .note { font-size:.85rem; color:var(--muted); }
+  .ok { color:var(--ok); } .warn { color:var(--warn); } .bad { color:var(--bad); }
+  .settings { display:flex; flex-wrap:wrap; gap:16px 24px; align-items:center; font-size:.92rem; }
+  .settings label { display:flex; gap:8px; align-items:center; }
+  input[type=number], input[type=text] { font: inherit; color: var(--ink); background: var(--bg); border:1px solid var(--line); border-radius:6px; padding:4px 6px; }
+  input[type=number] { width: 70px; text-align:right; font-variant-numeric: tabular-nums; }
+  input:focus { outline: 2px solid var(--accent); outline-offset: 0; }
+  .ue { border:1px solid var(--line); border-radius:10px; margin-bottom:12px; overflow:hidden; }
+  .ue-head { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:10px 12px; background: color-mix(in srgb, var(--accent) 8%, var(--card)); flex-wrap:wrap; }
+  .ue-head .name { font-weight:600; }
+  .ue-head .meta { display:flex; gap:14px; align-items:center; font-size:.88rem; color:var(--muted); }
+  .mat { padding:10px 12px; border-top:1px solid var(--line); }
+  .mat-head { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:8px; }
+  .mat-head .name { font-weight:500; }
+  .mat-head .meta { display:flex; gap:14px; align-items:center; font-size:.88rem; color:var(--muted); }
+  .avg { font-weight:600; color:var(--ink); font-variant-numeric: tabular-nums; }
+  .ds-list { display:flex; flex-wrap:wrap; gap:8px; }
+  .ds { display:flex; align-items:center; gap:6px; border:1px dashed var(--line); border-radius:8px; padding:6px 8px; font-size:.85rem; }
+  .ds input[type=text] { width: 90px; }
+  .ds input.grade { width: 64px; }
+  .ds input.w { width: 54px; }
+  .ds .x, .add { border:none; background:none; color:var(--muted); cursor:pointer; font-size:1rem; padding:0 4px; }
+  .ds .x:hover { color:var(--bad); }
+  .add { border:1px dashed var(--line); border-radius:8px; padding:6px 10px; font-size:.85rem; }
+  .add:hover { color:var(--accent); border-color:var(--accent); }
+  .muted { color:var(--muted); font-size:.85rem; }
+  .foot { display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-top:8px; }
+  .btn { border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:8px; padding:6px 12px; cursor:pointer; font-size:.88rem; }
+  .btn:hover { border-color: var(--bad); color: var(--bad); }
+  details { font-size:.9rem; color: var(--muted); }
+  details summary { cursor:pointer; }
+</style>
+</head>
+<body>
+<main>
+  <h1>PEIP 2 – Quelle note me faut-il ?</h1>
+  <p class="sub">Entre les notes que tu as déjà, laisse vides les DS à venir : le site calcule la note qu'il te faut sur tous les DS restants pour atteindre la moyenne visée. Tout est modifiable (coefficients des DS, des matières, ECTS) et enregistré dans ton navigateur.</p>
+
+  <div class="tabs" id="tabs"></div>
+
+  <div class="panel result" id="result"></div>
+
+  <div class="panel settings" id="settings"></div>
+
+  <div id="ues"></div>
+
+  <div class="foot">
+    <details>
+      <summary>Comment c'est calculé ?</summary>
+      <p>Note d'une matière = moyenne de ses DS pondérée par leurs coefficients. Mode « Coefficients » : moyenne du semestre = moyenne de toutes les matières pondérée par leur coef. Mode « ECTS » : note d'UE = moyenne des matières de l'UE pondérée par leur coef, puis moyenne du semestre = moyenne des UE pondérée par leurs ECTS. Le bonus (sport, activités bénévoles, max 0,5) s'ajoute à la moyenne. La note nécessaire est la note unique à avoir sur chaque DS encore vide. Rappel : les semestres ne se compensent pas, chaque semestre doit atteindre 10.</p>
+      <p>Coefficients repris de la réunion de rentrée PEIP 2 2026-2027 ; vérifie-les avec tes enseignants.</p>
+    </details>
+    <button class="btn" id="reset">Réinitialiser ce semestre</button>
+  </div>
+</main>
+
+<script>
+const DS = () => [{ n: "DS 1", w: 1, g: "" }, { n: "DS 2", w: 1, g: "" }];
+const mat = (n, c) => ({ n, c, ds: DS() });
+const DEFAULT = {
+  S3: {
+    label: "Semestre 3",
+    ues: [
+      { n: "Maths", e: 6, mats: [mat("Maths", 1)] },
+      { n: "Électromagnétisme", e: 6, mats: [mat("Électromagnétisme", 1)] },
+      { n: "Physique 5", e: 6, mats: [mat("Électronique numérique", 0.5), mat("Automatique, génie industriel", 0.5)] },
+      { n: "Science de l'ingénieur 1", e: 8, mats: [mat("Analyse fonctionnelle", 0.25), mat("Ingénierie transverse", 1), mat("Outils mathématiques pour l'ingénieur", 0.25)] },
+      { n: "Informatique (WEB)", e: 3, mats: [mat("Informatique (WEB)", 0.5)] },
+      { n: "Anglais", e: 2, mats: [mat("Anglais", 0.5)] },
+    ],
+  },
+  S4: {
+    label: "Semestre 4",
+    ues: [
+      { n: "Maths", e: 6, mats: [mat("Maths", 1)] },
+      { n: "Mécanique", e: 6, mats: [mat("Mécanique", 1)] },
+      { n: "Science de l'ingénieur 2", e: 4, mats: [mat("Algorithmique", 1), mat("Électrocinétique 2", 0.3)] },
+      { n: "Thermochimie", e: 6, mats: [mat("Thermochimie", 1)] },
+      { n: "Ondes et signaux", e: 4, mats: [mat("Ondes et signaux", 1)] },
+      { n: "Français", e: 2, mats: [mat("Français", 0.5)] },
+      { n: "Anglais", e: 2, mats: [mat("Anglais", 0.5)] },
+    ],
+  },
+};
+const fresh = (k) => ({ ...JSON.parse(JSON.stringify(DEFAULT[k])), target: 10, bonus: 0, mode: "coef" });
+
+const KEY = "peip2-moyenne-v1";
+let state;
+try { state = JSON.parse(localStorage.getItem(KEY)); } catch {}
+if (!state || !state.S3 || !state.S4) state = { cur: "S3", S3: fresh("S3"), S4: fresh("S4") };
+const save = () => localStorage.setItem(KEY, JSON.stringify(state));
+
+const num = (v) => { const x = parseFloat(String(v).replace(",", ".")); return Number.isFinite(x) ? x : null; };
+const fmt = (x, d = 2) => x == null || !Number.isFinite(x) ? "–" : x.toFixed(d).replace(".", ",");
+
+// Every grade is linear in x (the grade on remaining DS): value = a + b*x.
+function matLin(m) {
+  let K = 0, U = 0, W = 0;
+  for (const d of m.ds) {
+    const w = num(d.w) ?? 0; if (w <= 0) continue;
+    W += w; const g = num(d.g);
+    if (g == null) U += w; else K += w * g;
+  }
+  if (W === 0) return null;
+  return { a: K / W, b: U / W };
+}
+function semLin(s) {
+  let A = 0, B = 0, T = 0;
+  if (s.mode === "coef") {
+    for (const ue of s.ues) for (const m of ue.mats) {
+      const l = matLin(m), c = num(m.c) ?? 0; if (!l || c <= 0) continue;
+      A += c * l.a; B += c * l.b; T += c;
+    }
+  } else {
+    for (const ue of s.ues) {
+      const l = ueLin(ue), e = num(ue.e) ?? 0; if (!l || e <= 0) continue;
+      A += e * l.a; B += e * l.b; T += e;
+    }
+  }
+  if (T === 0) return null;
+  return { a: A / T, b: B / T };
+}
+function ueLin(ue) {
+  let A = 0, B = 0, T = 0;
+  for (const m of ue.mats) {
+    const l = matLin(m), c = num(m.c) ?? 0; if (!l || c <= 0) continue;
+    A += c * l.a; B += c * l.b; T += c;
+  }
+  if (T === 0) return null;
+  return { a: A / T, b: B / T };
+}
+
+function needed(s) {
+  const l = semLin(s); if (!l) return null;
+  const bonus = Math.min(Math.max(num(s.bonus) ?? 0, 0), 0.5);
+  const target = num(s.target) ?? 10;
+  if (l.b === 0) return { done: true, avg: l.a + bonus };
+  return { x: (target - bonus - l.a) / l.b, l, bonus, target };
+}
+
+const el = (tag, attrs = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k === "class") e.className = v;
+    else e.setAttribute(k, v);
+  }
+  for (const k of kids) if (k != null) e.append(k);
+  return e;
+};
+const field = (obj, key, attrs, after = refresh) => {
+  const i = el("input", { ...attrs, value: obj[key] ?? "" });
+  i.addEventListener("input", () => { obj[key] = i.value; save(); after(); });
+  return i;
+};
+
+function renderTabs() {
+  const t = document.getElementById("tabs"); t.innerHTML = "";
+  for (const k of ["S3", "S4"]) {
+    t.append(el("button", { class: state.cur === k ? "on" : "", onclick: () => { state.cur = k; save(); render(); } }, state[k].label));
+  }
+}
+
+function renderSettings() {
+  const s = state[state.cur], box = document.getElementById("settings"); box.innerHTML = "";
+  box.append(
+    el("label", {}, "Moyenne visée", field(s, "target", { type: "number", step: "0.5", min: 0, max: 20 })),
+    el("label", {}, "Bonus (sport, bénévolat, max 0,5)", field(s, "bonus", { type: "number", step: "0.1", min: 0, max: 0.5 })),
+  );
+  const sel = el("select", {}, el("option", { value: "coef" }, "Coefficients des matières"), el("option", { value: "ects" }, "ECTS des UE, puis coef dans l'UE"));
+  sel.value = s.mode; sel.style.cssText = "font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:4px 6px";
+  sel.addEventListener("change", () => { s.mode = sel.value; save(); refresh(); });
+  box.append(el("label", {}, "Pondération du semestre", sel));
+}
+
+let liveRefs = [];
+function renderUEs() {
+  const s = state[state.cur], box = document.getElementById("ues"); box.innerHTML = ""; liveRefs = [];
+  for (const ue of s.ues) {
+    const ueAvg = el("span", { class: "avg" });
+    const head = el("div", { class: "ue-head" },
+      el("span", { class: "name" }, "UE " + ue.n),
+      el("span", { class: "meta" }, el("label", {}, "ECTS ", field(ue, "e", { type: "number", step: "1", min: 0 })), el("span", {}, "Moyenne UE : ", ueAvg)));
+    const wrap = el("div", { class: "ue" }, head);
+    liveRefs.push(() => { ueAvg.textContent = fmt(evalLin(ueLin(ue))); });
+    for (const m of ue.mats) {
+      const mAvg = el("span", { class: "avg" });
+      const list = el("div", { class: "ds-list" });
+      const drawDS = () => {
+        list.innerHTML = "";
+        m.ds.forEach((d, i) => {
+          const g = field(d, "g", { type: "number", class: "grade", step: "0.25", min: 0, max: 20, placeholder: "?" });
+          g.dataset.grade = "1";
+          list.append(el("div", { class: "ds" },
+            field(d, "n", { type: "text", "aria-label": "Nom du DS" }),
+            el("span", { class: "muted" }, "coef"), field(d, "w", { type: "number", class: "w", step: "0.5", min: 0 }),
+            el("span", { class: "muted" }, "note"), g,
+            el("button", { class: "x", title: "Supprimer ce DS", onclick: () => { m.ds.splice(i, 1); save(); drawDS(); refresh(); } }, "×")));
+        });
+        list.append(el("button", { class: "add", onclick: () => { m.ds.push({ n: "DS " + (m.ds.length + 1), w: 1, g: "" }); save(); drawDS(); refresh(); } }, "+ DS"));
+      };
+      drawDS();
+      liveRefs.push(() => { mAvg.textContent = fmt(evalLin(matLin(m))); });
+      wrap.append(el("div", { class: "mat" },
+        el("div", { class: "mat-head" },
+          el("span", { class: "name" }, m.n),
+          el("span", { class: "meta" }, el("label", {}, "Coef matière ", field(m, "c", { type: "number", step: "0.05", min: 0 })), el("span", {}, "Moyenne : ", mAvg))),
+        list));
+    }
+    box.append(wrap);
+  }
+}
+
+let curX = null; // grade used to fill blanks in projected averages
+const evalLin = (l) => l == null ? null : (l.b === 0 ? l.a : (curX == null ? null : l.a + l.b * curX));
+
+function refresh() {
+  const s = state[state.cur], r = needed(s), box = document.getElementById("result");
+  const l = semLin(s);
+  const bonus = Math.min(Math.max(num(s.bonus) ?? 0, 0), 0.5);
+  curX = r && !r.done ? Math.min(Math.max(r.x, 0), 20) : null;
+  let main, cls, note;
+  if (!r) { main = "–"; cls = ""; note = "Ajoute des DS avec un coefficient."; }
+  else if (r.done) { main = "Fini"; cls = r.avg >= (num(s.target) ?? 10) ? "ok" : "bad"; note = "Toutes les notes sont saisies."; }
+  else if (r.x <= 0) { main = "0"; cls = "ok"; note = "Objectif déjà assuré, même avec 0 partout."; }
+  else if (r.x > 20) { main = fmt(r.x); cls = "bad"; note = "Impossible : il faudrait plus de 20."; }
+  else { main = fmt(r.x); cls = r.x <= 10 ? "ok" : r.x <= 14 ? "warn" : "bad"; note = "sur chaque DS encore vide"; }
+  const known = l ? (l.b < 1 ? fmt(currentAvg(s)) : "–") : "–";
+  box.innerHTML = "";
+  box.append(
+    el("div", { class: "stat" }, el("div", { class: "label" }, "Note nécessaire"), el("div", { class: "val " + cls }, main), el("div", { class: "note" }, note)),
+    el("div", { class: "stat" }, el("div", { class: "label" }, "Moyenne actuelle"), el("div", { class: "val" }, known), el("div", { class: "note" }, "sur les notes déjà saisies, bonus inclus")),
+    el("div", { class: "stat" }, el("div", { class: "label" }, "Avancement"), el("div", { class: "val" }, l ? Math.round((1 - l.b) * 100) + " %" : "–"), el("div", { class: "note" }, "du poids du semestre déjà noté")),
+  );
+  for (const f of liveRefs) f();
+  document.querySelectorAll("input[data-grade]").forEach((i) => { i.placeholder = curX == null ? "?" : fmt(curX, 1); });
+}
+
+// Average counting only matters/UEs that already have grades, each renormalised on its graded DS.
+function currentAvg(s) {
+  const bonus = Math.min(Math.max(num(s.bonus) ?? 0, 0), 0.5);
+  const mAvg = (m) => { let K = 0, W = 0; for (const d of m.ds) { const w = num(d.w) ?? 0, g = num(d.g); if (w > 0 && g != null) { K += w * g; W += w; } } return W ? K / W : null; };
+  const wavg = (items) => { let A = 0, T = 0; for (const [v, w] of items) if (v != null && w > 0) { A += v * w; T += w; } return T ? A / T : null; };
+  let v;
+  if (s.mode === "coef") v = wavg(s.ues.flatMap((u) => u.mats.map((m) => [mAvg(m), num(m.c) ?? 0])));
+  else v = wavg(s.ues.map((u) => [wavg(u.mats.map((m) => [mAvg(m), num(m.c) ?? 0])), num(u.e) ?? 0]));
+  return v == null ? null : v + bonus;
+}
+
+function render() { renderTabs(); renderSettings(); renderUEs(); refresh(); }
+document.getElementById("reset").addEventListener("click", () => {
+  if (confirm("Remettre " + state[state.cur].label + " à zéro (notes et coefficients) ?")) { state[state.cur] = fresh(state.cur); save(); render(); }
+});
+render();
+</script>
+</body>
+</html>
