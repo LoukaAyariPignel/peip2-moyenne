@@ -55,6 +55,18 @@
   .btn:hover { border-color: var(--bad); color: var(--bad); }
   .btn.share { background: var(--accent); border-color: var(--accent); color: #fff; }
   .btn.share:hover { filter: brightness(1.1); color:#fff; }
+  .topbar { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:16px; }
+  .topbar .tabs { margin-bottom:0; }
+  .ue-need { font-size:.85rem; padding:2px 8px; border-radius:999px; background: var(--bg); font-variant-numeric: tabular-nums; }
+  input.invalid { border-color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, var(--bg)); }
+  .alert { grid-column: 1 / -1; color: var(--bad); font-size:.85rem; }
+  @media (max-width: 640px) {
+    .result { grid-template-columns: repeat(3, 1fr); gap:6px; padding:8px 10px; border-radius:0 0 12px 12px; margin-left:-16px; margin-right:-16px; border-left:none; border-right:none; border-top:none; }
+    .stat .label { font-size:.62rem; letter-spacing:0; }
+    .stat .val { font-size:1.15rem; }
+    .stat .note { display:none; }
+    .alert { font-size:.75rem; }
+  }
   details { font-size:.9rem; color: var(--muted); }
   details summary { cursor:pointer; }
 </style>
@@ -64,7 +76,13 @@
   <h1>PEIP 2 – Quelle note me faut-il ?</h1>
   <p class="sub">Entre les notes que tu as déjà, laisse vides les DS à venir : le site calcule la note qu'il te faut sur tous les DS restants pour atteindre la moyenne visée. Tout est modifiable (coefficients des DS, des matières, ECTS) et enregistré dans ton navigateur.</p>
 
-  <div class="tabs" id="tabs"></div>
+  <div class="topbar">
+    <div class="tabs" id="tabs"></div>
+    <span style="display:flex;gap:8px;align-items:center">
+      <span class="muted" id="shareMsg"></span>
+      <button class="btn share" id="share">🔗 Partager mes notes</button>
+    </span>
+  </div>
 
   <div class="panel result" id="result"></div>
 
@@ -78,11 +96,7 @@
       <p>Note d'une matière = moyenne de ses DS pondérée par leurs coefficients. Note d'UE = moyenne des matières de l'UE pondérée par leur coef, puis moyenne du semestre = moyenne des UE pondérée par leurs ECTS. Le bonus (sport, activités bénévoles, max 0,5) s'ajoute à la moyenne. La note nécessaire est la note unique à avoir sur chaque DS encore vide. Rappel : les semestres ne se compensent pas, chaque semestre doit atteindre 10.</p>
       <p>Coefficients repris de la réunion de rentrée PEIP 2 2026-2027 ; vérifie-les avec tes enseignants.</p>
     </details>
-    <span style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-      <span class="muted" id="shareMsg"></span>
-      <button class="btn share" id="share">🔗 Partager mes notes</button>
-      <button class="btn" id="reset">Réinitialiser ce semestre</button>
-    </span>
+    <button class="btn" id="reset">Réinitialiser ce semestre</button>
   </div>
 </main>
 
@@ -123,6 +137,8 @@ if (!state || !state.S3 || !state.S4) state = { cur: "S3", S3: fresh("S3"), S4: 
 const save = () => localStorage.setItem(KEY, JSON.stringify(state));
 
 const num = (v) => { const x = parseFloat(String(v).replace(",", ".")); return Number.isFinite(x) ? x : null; };
+// A grade: number in [0,20], "" when empty, NaN when typed but invalid.
+const grade = (v) => { if (v == null || String(v).trim() === "") return ""; const x = num(v); return x != null && x >= 0 && x <= 20 ? x : NaN; };
 const fmt = (x, d = 2) => x == null || !Number.isFinite(x) ? "–" : x.toFixed(d).replace(".", ",");
 
 // Every grade is linear in x (the grade on remaining DS): value = a + b*x.
@@ -130,8 +146,9 @@ function matLin(m) {
   let K = 0, U = 0, W = 0;
   for (const d of m.ds) {
     const w = num(d.w) ?? 0; if (w <= 0) continue;
-    W += w; const g = num(d.g);
-    if (g == null) U += w; else K += w * g;
+    const g = grade(d.g); if (Number.isNaN(g)) continue; // invalid grade: ignored
+    W += w;
+    if (g === "") U += w; else K += w * g;
   }
   if (W === 0) return null;
   return { a: K / W, b: U / W };
@@ -200,11 +217,24 @@ function renderUEs() {
   const s = state[state.cur], box = document.getElementById("ues"); box.innerHTML = ""; liveRefs = [];
   for (const ue of s.ues) {
     const ueAvg = el("span", { class: "avg" });
+    const ueNeed = el("span", { class: "ue-need" });
     const head = el("div", { class: "ue-head" },
-      el("span", { class: "name" }, "UE " + ue.n),
+      el("span", { style: "display:flex;gap:10px;align-items:center;flex-wrap:wrap" }, el("span", { class: "name" }, "UE " + ue.n), ueNeed),
       el("span", { class: "meta" }, el("label", {}, "ECTS ", field(ue, "e", { type: "number", step: "1", min: 0 })), el("span", {}, "Moyenne UE : ", ueAvg)));
     const wrap = el("div", { class: "ue" }, head);
-    liveRefs.push(() => { ueAvg.textContent = fmt(evalLin(ueLin(ue))); });
+    liveRefs.push(() => {
+      const l = ueLin(ue); ueAvg.textContent = fmt(evalLin(l));
+      const t = num(s.target) ?? 10, tt = fmt(t, t % 1 ? 1 : 0);
+      let txt = "", cls = "muted";
+      if (l && l.b === 0) { txt = l.a >= t ? "UE terminée ✓" : "UE terminée sous " + tt; cls = l.a >= t ? "ok" : "bad"; }
+      else if (l) {
+        const y = (t - l.a) / l.b;
+        if (y <= 0) { txt = tt + " assuré dans l'UE"; cls = "ok"; }
+        else if (y > 20) { txt = tt + " impossible dans l'UE"; cls = "bad"; }
+        else { txt = "Pour " + tt + " dans l'UE : " + fmt(y, 1) + " sur ses DS restants"; cls = y <= 10 ? "ok" : y <= 14 ? "warn" : "bad"; }
+      }
+      ueNeed.textContent = txt; ueNeed.className = "ue-need " + cls; ueNeed.hidden = !txt;
+    });
     for (const m of ue.mats) {
       const mAvg = el("span", { class: "avg" });
       const list = el("div", { class: "ds-list" });
@@ -255,13 +285,18 @@ function refresh() {
     el("div", { class: "stat" }, el("div", { class: "label" }, "Avancement"), el("div", { class: "val" }, l ? Math.round((1 - l.b) * 100) + " %" : "–"), el("div", { class: "note" }, "du poids du semestre déjà noté")),
   );
   for (const f of liveRefs) f();
-  document.querySelectorAll("input[data-grade]").forEach((i) => { i.placeholder = curX == null ? "?" : fmt(curX, 1); });
+  let bad = 0;
+  document.querySelectorAll("input[data-grade]").forEach((i) => {
+    i.placeholder = curX == null ? "?" : fmt(curX, 1);
+    const inv = Number.isNaN(grade(i.value)) || i.validity.badInput; i.classList.toggle("invalid", inv); i.title = inv ? "Note invalide (entre 0 et 20) : ignorée dans le calcul" : ""; if (inv) bad++;
+  });
+  if (bad) box.append(el("div", { class: "alert" }, "⚠ " + bad + (bad > 1 ? " notes invalides ignorées" : " note invalide ignorée") + " (une note doit être entre 0 et 20)"));
 }
 
 // Average counting only matters/UEs that already have grades, each renormalised on its graded DS.
 function currentAvg(s) {
   const bonus = Math.min(Math.max(num(s.bonus) ?? 0, 0), 0.5);
-  const mAvg = (m) => { let K = 0, W = 0; for (const d of m.ds) { const w = num(d.w) ?? 0, g = num(d.g); if (w > 0 && g != null) { K += w * g; W += w; } } return W ? K / W : null; };
+  const mAvg = (m) => { let K = 0, W = 0; for (const d of m.ds) { const w = num(d.w) ?? 0, g = grade(d.g); if (w > 0 && typeof g === "number" && !Number.isNaN(g)) { K += w * g; W += w; } } return W ? K / W : null; };
   const wavg = (items) => { let A = 0, T = 0; for (const [v, w] of items) if (v != null && w > 0) { A += v * w; T += w; } return T ? A / T : null; };
   const v = wavg(s.ues.map((u) => [wavg(u.mats.map((m) => [mAvg(m), num(m.c) ?? 0])), num(u.e) ?? 0]));
   return v == null ? null : v + bonus;
