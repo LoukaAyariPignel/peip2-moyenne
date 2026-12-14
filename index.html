@@ -75,7 +75,7 @@
   <div class="foot">
     <details>
       <summary>Comment c'est calculé ?</summary>
-      <p>Note d'une matière = moyenne de ses DS pondérée par leurs coefficients. Mode « Coefficients » : moyenne du semestre = moyenne de toutes les matières pondérée par leur coef. Mode « ECTS » : note d'UE = moyenne des matières de l'UE pondérée par leur coef, puis moyenne du semestre = moyenne des UE pondérée par leurs ECTS. Le bonus (sport, activités bénévoles, max 0,5) s'ajoute à la moyenne. La note nécessaire est la note unique à avoir sur chaque DS encore vide. Rappel : les semestres ne se compensent pas, chaque semestre doit atteindre 10.</p>
+      <p>Note d'une matière = moyenne de ses DS pondérée par leurs coefficients. Note d'UE = moyenne des matières de l'UE pondérée par leur coef, puis moyenne du semestre = moyenne des UE pondérée par leurs ECTS. Le bonus (sport, activités bénévoles, max 0,5) s'ajoute à la moyenne. La note nécessaire est la note unique à avoir sur chaque DS encore vide. Rappel : les semestres ne se compensent pas, chaque semestre doit atteindre 10.</p>
       <p>Coefficients repris de la réunion de rentrée PEIP 2 2026-2027 ; vérifie-les avec tes enseignants.</p>
     </details>
     <span style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
@@ -114,7 +114,7 @@ const DEFAULT = {
     ],
   },
 };
-const fresh = (k) => ({ ...JSON.parse(JSON.stringify(DEFAULT[k])), target: 10, bonus: 0, mode: "coef" });
+const fresh = (k) => ({ ...JSON.parse(JSON.stringify(DEFAULT[k])), target: 10, bonus: 0 });
 
 const KEY = "peip2-moyenne-v1";
 let state;
@@ -138,16 +138,9 @@ function matLin(m) {
 }
 function semLin(s) {
   let A = 0, B = 0, T = 0;
-  if (s.mode === "coef") {
-    for (const ue of s.ues) for (const m of ue.mats) {
-      const l = matLin(m), c = num(m.c) ?? 0; if (!l || c <= 0) continue;
-      A += c * l.a; B += c * l.b; T += c;
-    }
-  } else {
-    for (const ue of s.ues) {
-      const l = ueLin(ue), e = num(ue.e) ?? 0; if (!l || e <= 0) continue;
-      A += e * l.a; B += e * l.b; T += e;
-    }
+  for (const ue of s.ues) {
+    const l = ueLin(ue), e = num(ue.e) ?? 0; if (!l || e <= 0) continue;
+    A += e * l.a; B += e * l.b; T += e;
   }
   if (T === 0) return null;
   return { a: A / T, b: B / T };
@@ -199,10 +192,7 @@ function renderSettings() {
     el("label", {}, "Moyenne visée", field(s, "target", { type: "number", step: "0.5", min: 0, max: 20 })),
     el("label", {}, "Bonus (sport, bénévolat, max 0,5)", field(s, "bonus", { type: "number", step: "0.1", min: 0, max: 0.5 })),
   );
-  const sel = el("select", {}, el("option", { value: "coef" }, "Coefficients des matières"), el("option", { value: "ects" }, "ECTS des UE, puis coef dans l'UE"));
-  sel.value = s.mode; sel.style.cssText = "font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:4px 6px";
-  sel.addEventListener("change", () => { s.mode = sel.value; save(); refresh(); });
-  box.append(el("label", {}, "Pondération du semestre", sel));
+  box.append(el("span", { class: "muted" }, "Moyenne pondérée par les crédits ECTS des UE"));
 }
 
 let liveRefs = [];
@@ -236,7 +226,7 @@ function renderUEs() {
       wrap.append(el("div", { class: "mat" },
         el("div", { class: "mat-head" },
           el("span", { class: "name" }, m.n),
-          el("span", { class: "meta" }, el("label", {}, "Coef matière ", field(m, "c", { type: "number", step: "0.05", min: 0 })), el("span", {}, "Moyenne : ", mAvg))),
+          el("span", { class: "meta" }, el("label", {}, "Coef dans l'UE ", field(m, "c", { type: "number", step: "0.05", min: 0 })), el("span", {}, "Moyenne : ", mAvg))),
         list));
     }
     box.append(wrap);
@@ -273,9 +263,7 @@ function currentAvg(s) {
   const bonus = Math.min(Math.max(num(s.bonus) ?? 0, 0), 0.5);
   const mAvg = (m) => { let K = 0, W = 0; for (const d of m.ds) { const w = num(d.w) ?? 0, g = num(d.g); if (w > 0 && g != null) { K += w * g; W += w; } } return W ? K / W : null; };
   const wavg = (items) => { let A = 0, T = 0; for (const [v, w] of items) if (v != null && w > 0) { A += v * w; T += w; } return T ? A / T : null; };
-  let v;
-  if (s.mode === "coef") v = wavg(s.ues.flatMap((u) => u.mats.map((m) => [mAvg(m), num(m.c) ?? 0])));
-  else v = wavg(s.ues.map((u) => [wavg(u.mats.map((m) => [mAvg(m), num(m.c) ?? 0])), num(u.e) ?? 0]));
+  const v = wavg(s.ues.map((u) => [wavg(u.mats.map((m) => [mAvg(m), num(m.c) ?? 0])), num(u.e) ?? 0]));
   return v == null ? null : v + bonus;
 }
 
