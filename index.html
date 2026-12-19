@@ -50,6 +50,7 @@
   .add { border:1px dashed var(--line); border-radius:8px; padding:6px 10px; font-size:.85rem; }
   .add:hover { color:var(--accent); border-color:var(--accent); }
   .muted { color:var(--muted); font-size:.85rem; }
+  .rule { display:flex; gap:6px; align-items:center; margin-top:8px; cursor:pointer; }
   .foot { display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-top:8px; }
   .btn { border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:8px; padding:6px 12px; cursor:pointer; font-size:.88rem; }
   .btn:hover { border-color: var(--bad); color: var(--bad); }
@@ -93,7 +94,7 @@
   <div class="foot">
     <details>
       <summary>Comment c'est calculé ?</summary>
-      <p>Note d'une matière = moyenne de ses DS pondérée par leurs coefficients. Note d'UE = moyenne des matières de l'UE pondérée par leur coef, puis moyenne du semestre = moyenne des UE pondérée par leurs ECTS. Le bonus (sport, activités bénévoles, max 0,5) s'ajoute à la moyenne. La note nécessaire est la note unique à avoir sur chaque DS encore vide. Rappel : les semestres ne se compensent pas, chaque semestre doit atteindre 10.</p>
+      <p>Note d'une matière = moyenne de ses DS pondérée par leurs coefficients. Si la case « La dernière épreuve compte seule » est cochée, la note est le maximum entre cette moyenne et la dernière épreuve de la liste (en électromagnétisme : max(40 % partiel + 60 % examen ; examen)). Note d'UE = moyenne des matières de l'UE pondérée par leur coef, puis moyenne du semestre = moyenne des UE pondérée par leurs ECTS. Le bonus (sport, activités bénévoles, max 0,5) s'ajoute à la moyenne. La note nécessaire est la note unique à avoir sur chaque DS encore vide. Rappel : les semestres ne se compensent pas, chaque semestre doit atteindre 10.</p>
       <p>Coefficients repris de la réunion de rentrée PEIP 2 2026-2027 ; vérifie-les avec tes enseignants.</p>
     </details>
     <button class="btn" id="reset">Réinitialiser ce semestre</button>
@@ -103,12 +104,14 @@
 <script>
 const DS = () => [{ n: "DS 1", w: 1, g: "" }, { n: "DS 2", w: 1, g: "" }];
 const mat = (n, c) => ({ n, c, ds: DS() });
+// Note finale = max(40 % partiel + 60 % examen ; examen)
+const elecmag = () => ({ n: "Électromagnétisme", c: 1, ds: [{ n: "Partiel nov.", w: 40, g: "" }, { n: "Examen janv.", w: 60, g: "" }], max: true });
 const DEFAULT = {
   S3: {
     label: "Semestre 3",
     ues: [
       { n: "Maths", e: 6, mats: [mat("Maths", 1)] },
-      { n: "Électromagnétisme", e: 6, mats: [mat("Électromagnétisme", 1)] },
+      { n: "Électromagnétisme", e: 6, mats: [elecmag()] },
       { n: "Physique 5", e: 6, mats: [mat("Électronique numérique", 0.5), mat("Automatique, génie industriel", 0.5)] },
       { n: "Science de l'ingénieur 1", e: 8, mats: [mat("Analyse fonctionnelle", 0.25), mat("Ingénierie transverse", 1), mat("Outils mathématiques pour l'ingénieur", 0.25)] },
       { n: "Informatique (WEB)", e: 3, mats: [mat("Informatique (WEB)", 0.5)] },
@@ -134,6 +137,17 @@ const KEY = "peip2-moyenne-v1";
 let state;
 try { state = JSON.parse(localStorage.getItem(KEY)); } catch {}
 if (!state || !state.S3 || !state.S4) state = { cur: "S3", S3: fresh("S3"), S4: fresh("S4") };
+// Saves and share links made before the "max" rule existed: add it, keeping the grades.
+function migrate(st) {
+  for (const ue of st.S3.ues) for (const m of ue.mats) {
+    if (m.n !== "Électromagnétisme" || m.max !== undefined) continue;
+    const untouched = m.ds.length === 2 && m.ds.every((d, i) => d.n === "DS " + (i + 1) && Number(d.w) === 1);
+    if (untouched) elecmag().ds.forEach((d, i) => { m.ds[i].n = d.n; m.ds[i].w = d.w; });
+    m.max = m.ds.length === 2;
+  }
+  return st;
+}
+migrate(state);
 const save = () => localStorage.setItem(KEY, JSON.stringify(state));
 
 const num = (v) => { const x = parseFloat(String(v).replace(",", ".")); return Number.isFinite(x) ? x : null; };
@@ -141,7 +155,8 @@ const num = (v) => { const x = parseFloat(String(v).replace(",", ".")); return N
 const grade = (v) => { if (v == null || String(v).trim() === "") return ""; const x = num(v); return x != null && x >= 0 && x <= 20 ? x : NaN; };
 const fmt = (x, d = 2) => x == null || !Number.isFinite(x) ? "–" : x.toFixed(d).replace(".", ",");
 
-// Every grade is linear in x (the grade on remaining DS): value = a + b*x.
+// Weighted average as a + b*x, x being the grade on remaining DS; b is also the share still to be graded.
+// The "max" rule is not linear, so actual values come from matVal/ueVal/semVal below.
 function matLin(m) {
   let K = 0, U = 0, W = 0;
   for (const d of m.ds) {
@@ -172,12 +187,31 @@ function ueLin(ue) {
   return { a: A / T, b: B / T };
 }
 
+const wavg = (items) => { let A = 0, T = 0; for (const [v, w] of items) if (v != null && w > 0) { A += v * w; T += w; } return T ? A / T : null; };
+function matVal(m, x) {
+  const l = matLin(m); if (!l) return null;
+  const v = l.a + l.b * x, last = m.max && m.ds.length ? grade(m.ds[m.ds.length - 1].g) : NaN;
+  return Number.isNaN(last) ? v : Math.max(v, last === "" ? x : last);
+}
+const ueVal = (ue, x) => wavg(ue.mats.map((m) => [matVal(m, x), num(m.c) ?? 0]));
+const semVal = (s, x) => wavg(s.ues.map((u) => [ueVal(u, x), num(u.e) ?? 0]));
+
+// Smallest x in [0,20] with f(x) >= t (f never decreases); Infinity if 20 is not enough.
+const EPS = 1e-9;
+function solve(f, t) {
+  if (f(0) >= t - EPS) return 0;
+  if (f(20) < t - EPS) return Infinity;
+  let lo = 0, hi = 20;
+  for (let i = 0; i < 60; i++) { const mid = (lo + hi) / 2; if (f(mid) >= t - EPS) hi = mid; else lo = mid; }
+  return hi;
+}
+
 function needed(s) {
   const l = semLin(s); if (!l) return null;
   const bonus = Math.min(Math.max(num(s.bonus) ?? 0, 0), 0.5);
   const target = num(s.target) ?? 10;
-  if (l.b === 0) return { done: true, avg: l.a + bonus };
-  return { x: (target - bonus - l.a) / l.b, l, bonus, target };
+  if (l.b === 0) return { done: true, avg: semVal(s, 0) + bonus };
+  return { x: solve((x) => semVal(s, x) + bonus, target) };
 }
 
 const el = (tag, attrs = {}, ...kids) => {
@@ -223,12 +257,12 @@ function renderUEs() {
       el("span", { class: "meta" }, el("label", {}, "ECTS ", field(ue, "e", { type: "number", step: "1", min: 0 })), el("span", {}, "Moyenne UE : ", ueAvg)));
     const wrap = el("div", { class: "ue" }, head);
     liveRefs.push(() => {
-      const l = ueLin(ue); ueAvg.textContent = fmt(evalLin(l));
+      const l = ueLin(ue); ueAvg.textContent = fmt(project(l, (x) => ueVal(ue, x)));
       const t = num(s.target) ?? 10, tt = fmt(t, t % 1 ? 1 : 0);
       let txt = "", cls = "muted";
-      if (l && l.b === 0) { txt = l.a >= t ? "UE terminée ✓" : "UE terminée sous " + tt; cls = l.a >= t ? "ok" : "bad"; }
+      if (l && l.b === 0) { const ok = ueVal(ue, 0) >= t - EPS; txt = ok ? "UE terminée ✓" : "UE terminée sous " + tt; cls = ok ? "ok" : "bad"; }
       else if (l) {
-        const y = (t - l.a) / l.b;
+        const y = solve((x) => ueVal(ue, x), t);
         if (y <= 0) { txt = tt + " assuré dans l'UE"; cls = "ok"; }
         else if (y > 20) { txt = tt + " impossible dans l'UE"; cls = "bad"; }
         else { txt = "Pour " + tt + " dans l'UE : " + fmt(y, 1) + " sur ses DS restants"; cls = y <= 10 ? "ok" : y <= 14 ? "warn" : "bad"; }
@@ -252,19 +286,22 @@ function renderUEs() {
         list.append(el("button", { class: "add", onclick: () => { m.ds.push({ n: "DS " + (m.ds.length + 1), w: 1, g: "" }); save(); drawDS(); refresh(); } }, "+ DS"));
       };
       drawDS();
-      liveRefs.push(() => { mAvg.textContent = fmt(evalLin(matLin(m))); });
+      const cb = el("input", { type: "checkbox" }); cb.checked = !!m.max;
+      cb.addEventListener("change", () => { m.max = cb.checked; save(); refresh(); });
+      const rule = el("label", { class: "muted rule" }, cb, "La dernière épreuve compte seule si c'est plus avantageux");
+      liveRefs.push(() => { mAvg.textContent = fmt(project(matLin(m), (x) => matVal(m, x))); });
       wrap.append(el("div", { class: "mat" },
         el("div", { class: "mat-head" },
           el("span", { class: "name" }, m.n),
           el("span", { class: "meta" }, el("label", {}, "Coef dans l'UE ", field(m, "c", { type: "number", step: "0.05", min: 0 })), el("span", {}, "Moyenne : ", mAvg))),
-        list));
+        list, rule));
     }
     box.append(wrap);
   }
 }
 
 let curX = null; // grade used to fill blanks in projected averages
-const evalLin = (l) => l == null ? null : (l.b === 0 ? l.a : (curX == null ? null : l.a + l.b * curX));
+const project = (l, f) => l == null ? null : (l.b === 0 ? f(0) : (curX == null ? null : f(curX)));
 
 function refresh() {
   const s = state[state.cur], r = needed(s), box = document.getElementById("result");
@@ -273,9 +310,9 @@ function refresh() {
   curX = r && !r.done ? Math.min(Math.max(r.x, 0), 20) : null;
   let main, cls, note;
   if (!r) { main = "–"; cls = ""; note = "Ajoute des DS avec un coefficient."; }
-  else if (r.done) { main = "Fini"; cls = r.avg >= (num(s.target) ?? 10) ? "ok" : "bad"; note = "Toutes les notes sont saisies."; }
+  else if (r.done) { main = "Fini"; cls = r.avg >= (num(s.target) ?? 10) - EPS ? "ok" : "bad"; note = "Toutes les notes sont saisies."; }
   else if (r.x <= 0) { main = "0"; cls = "ok"; note = "Objectif déjà assuré, même avec 0 partout."; }
-  else if (r.x > 20) { main = fmt(r.x); cls = "bad"; note = "Impossible : il faudrait plus de 20."; }
+  else if (r.x > 20) { main = "> 20"; cls = "bad"; note = "Impossible : il faudrait plus de 20."; }
   else { main = fmt(r.x); cls = r.x <= 10 ? "ok" : r.x <= 14 ? "warn" : "bad"; note = "sur chaque DS encore vide"; }
   const known = l ? (l.b < 1 ? fmt(currentAvg(s)) : "–") : "–";
   box.innerHTML = "";
@@ -296,8 +333,7 @@ function refresh() {
 // Average counting only matters/UEs that already have grades, each renormalised on its graded DS.
 function currentAvg(s) {
   const bonus = Math.min(Math.max(num(s.bonus) ?? 0, 0), 0.5);
-  const mAvg = (m) => { let K = 0, W = 0; for (const d of m.ds) { const w = num(d.w) ?? 0, g = grade(d.g); if (w > 0 && typeof g === "number" && !Number.isNaN(g)) { K += w * g; W += w; } } return W ? K / W : null; };
-  const wavg = (items) => { let A = 0, T = 0; for (const [v, w] of items) if (v != null && w > 0) { A += v * w; T += w; } return T ? A / T : null; };
+  const mAvg = (m) => { let K = 0, W = 0; for (const d of m.ds) { const w = num(d.w) ?? 0, g = grade(d.g); if (w > 0 && typeof g === "number" && !Number.isNaN(g)) { K += w * g; W += w; } } if (!W) return null; const last = m.max ? grade(m.ds[m.ds.length - 1].g) : ""; return typeof last === "number" && !Number.isNaN(last) ? Math.max(K / W, last) : K / W; };
   const v = wavg(s.ues.map((u) => [wavg(u.mats.map((m) => [mAvg(m), num(m.c) ?? 0])), num(u.e) ?? 0]));
   return v == null ? null : v + bonus;
 }
@@ -316,7 +352,7 @@ async function decodeState(code) {
   if (code[0] === "z") bytes = await pipe(bytes, new DecompressionStream("deflate-raw"));
   const st = JSON.parse(new TextDecoder().decode(bytes));
   if (!st || !st.S3 || !st.S4) throw new Error("bad");
-  return st;
+  return migrate(st);
 }
 document.getElementById("share").addEventListener("click", async () => {
   const url = location.origin + location.pathname + "#n=" + await encodeState();
